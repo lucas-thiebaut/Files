@@ -578,8 +578,14 @@ namespace Files.App.Views.Layouts
 				{
 					if (SelectedItems?.Any() ?? false)
 					{
-						foreach (var selectedItem in SelectedItems)
-							await OpenItem(selectedItem);
+						var selectedItems = SelectedItems.ToList();
+
+						// Open the items after the key event has finished routing (#19044)
+						await DispatcherQueue.EnqueueDeferredAsync(async () =>
+						{
+							foreach (var selectedItem in selectedItems)
+								await OpenItem(selectedItem);
+						});
 					}
 				}
 			}

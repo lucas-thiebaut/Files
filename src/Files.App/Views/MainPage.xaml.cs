@@ -305,7 +305,9 @@ namespace Files.App.Views
 					{
 						keyReleased = false;
 						e.Handled = command.IsExecutable;
-						await command.ExecuteAsync();
+
+						// Run the command after the key event has finished routing (#19044)
+						await DispatcherQueue.EnqueueDeferredAsync(() => command.ExecuteAsync());
 					}
 					break;
 			}
