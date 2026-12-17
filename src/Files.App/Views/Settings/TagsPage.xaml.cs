@@ -129,7 +129,7 @@ namespace Files.App.Views.Settings
 				return;
 			var isNullOrEmpty = string.IsNullOrEmpty(textBox.Text);
 			var text = textBox.Text.Trim();
-			tag.IsNameValid = isNullOrEmpty || (IsNameValid(text) && !ViewModel.Tags.Any(item => item != tag && string.Equals(item.Tag.Name, text, StringComparison.OrdinalIgnoreCase)));
+			tag.IsNameValid = isNullOrEmpty || (IsNameValid(text) && !ViewModel.Tags.Any(item => item != tag && string.Equals(item.Tag.Name.Trim(), text, StringComparison.OrdinalIgnoreCase)));
 			tag.CanCommit = !isNullOrEmpty && tag.IsNameValid && (
 				text != tag.Tag.Name ||
 				tag.NewColor != tag.Tag.Color
@@ -153,7 +153,7 @@ namespace Files.App.Views.Settings
 			var text = ((TextBox)sender).Text;
 			var name = text.Trim();
 			ViewModel.NewTag.Name = text;
-			ViewModel.NewTag.IsNameValid = string.IsNullOrEmpty(text) || (IsNameValid(name) && !ViewModel.Tags.Any(tag => string.Equals(name, tag.Tag.Name, StringComparison.OrdinalIgnoreCase)));
+			ViewModel.NewTag.IsNameValid = string.IsNullOrEmpty(text) || (IsNameValid(name) && !ViewModel.Tags.Any(tag => string.Equals(name, tag.Tag.Name.Trim(), StringComparison.OrdinalIgnoreCase)));
 		}
 
 		private void KeyboardAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
