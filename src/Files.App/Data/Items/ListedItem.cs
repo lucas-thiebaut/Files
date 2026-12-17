@@ -493,8 +493,9 @@ namespace Files.App.Utils
 		public bool IsArchive => this is ZipItem;
 		public bool IsAlternateStream => this is AlternateStreamItem;
 		public bool IsGitItem => this is IGitItem;
-		public virtual bool IsExecutable => !IsFolder && FileExtensionHelpers.IsExecutableFile(ItemPath);
-		public virtual bool IsScriptFile => FileExtensionHelpers.IsScriptFile(ItemPath);
+		// Checked from the extension, since a full path makes the helpers query the disk, and these are read for each displayed item
+		public virtual bool IsExecutable => !IsFolder && FileExtensionHelpers.IsExecutableFile(FileExtension);
+		public virtual bool IsScriptFile => !IsFolder && FileExtensionHelpers.IsScriptFile(FileExtension);
 		public bool IsPinned => App.QuickAccessManager.Model.PinnedFolders.Contains(this.GetRequiredPath());
 		public bool IsDriveRoot => ItemPath == PathNormalization.GetPathRoot(ItemPath);
 		public bool IsElevationRequired { get; set; }
