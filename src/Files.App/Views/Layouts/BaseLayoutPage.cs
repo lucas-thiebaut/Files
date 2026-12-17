@@ -608,7 +608,9 @@ namespace Files.App.Views.Layouts
 				parentShellPage.InstanceViewModel.IsPageTypeReleaseNotes = false;
 				parentShellPage.InstanceViewModel.IsPageTypeSettings = false;
 
-				var displayName = App.LibraryManager.TryGetLibrary(searchPath, out var lib) ? lib.Text : searchPath;
+				var displayName = searchPath == "Home"
+					? Strings.Home.GetLocalizedResource()
+					: App.LibraryManager.TryGetLibrary(searchPath, out var lib) ? lib.Text : searchPath;
 				await parentShellPage.UpdatePathUIToWorkingDirectoryAsync(null, string.Format(Strings.SearchPagePathBoxOverrideText.GetLocalizedResource(), args.SearchQuery, displayName));
 
 				if (!args.IsLayoutSwitch)
