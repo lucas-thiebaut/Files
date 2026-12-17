@@ -608,10 +608,11 @@ namespace Files.App.Views.Layouts
 				parentShellPage.InstanceViewModel.IsPageTypeReleaseNotes = false;
 				parentShellPage.InstanceViewModel.IsPageTypeSettings = false;
 
-				var displayName = searchPath == "Home"
-					? Strings.Home.GetLocalizedResource()
-					: App.LibraryManager.TryGetLibrary(searchPath, out var lib) ? lib.Text : searchPath;
-				await parentShellPage.UpdatePathUIToWorkingDirectoryAsync(null, string.Format(Strings.SearchPagePathBoxOverrideText.GetLocalizedResource(), args.SearchQuery, displayName));
+				// Searches started from Home, such as tag searches, aren't limited to a folder
+				var pathBoxText = searchPath == "Home"
+					? string.Format(Strings.SearchResultsFor.GetLocalizedResource(), args.SearchQuery)
+					: string.Format(Strings.SearchPagePathBoxOverrideText.GetLocalizedResource(), args.SearchQuery, App.LibraryManager.TryGetLibrary(searchPath, out var lib) ? lib.Text : searchPath);
+				await parentShellPage.UpdatePathUIToWorkingDirectoryAsync(null, pathBoxText);
 
 				if (!args.IsLayoutSwitch)
 				{
