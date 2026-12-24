@@ -3,6 +3,7 @@
 
 using Microsoft.Windows.ApplicationModel.Resources;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO;
 using ByteSize = ByteSizeLib.ByteSize;
 
@@ -87,9 +88,17 @@ namespace Files.App.Extensions
 		public static string ToSizeString(this long size) => ByteSize.FromBytes(size).ToSizeString();
 		public static string ToSizeString(this ulong size) => ByteSize.FromBytes(size).ToSizeString();
 		public static string ToSizeString(this decimal size) => ByteSize.FromBytes((double)size).ToSizeString();
-		public static string ToSizeString(this ByteSize size) => FoldersSettingsService.SizeUnitFormat is SizeUnitTypes.BinaryUnits
-			? size.ToBinaryString().ConvertSizeAbbreviation()
-			: size.ToString().ConvertSizeAbbreviation();
+		public static string ToSizeString(this ByteSize size)
+		{
+			// ByteSize.ToString searches the format for each unit, which is slow in folders with many files
+			var (value, symbol) = FoldersSettingsService.SizeUnitFormat is SizeUnitTypes.BinaryUnits
+				? (size.LargestWholeNumberBinaryValue, size.LargestWholeNumberBinarySymbol)
+				: (size.LargestWholeNumberDecimalValue, size.LargestWholeNumberDecimalSymbol);
+
+			return size.Bytes is 0
+				? $"0 {ByteSize.ByteSymbol}".ConvertSizeAbbreviation()
+				: $"{value.ToString("0.##", CultureInfo.CurrentCulture)} {symbol}".ConvertSizeAbbreviation();
+		}
 
 
 		public static string ToLongSizeString(this long size) => ByteSize.FromBytes(size).ToLongSizeString();
