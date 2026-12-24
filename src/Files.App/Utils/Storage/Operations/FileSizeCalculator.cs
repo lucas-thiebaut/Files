@@ -13,9 +13,10 @@ namespace Files.App.Utils.Storage.Operations
 		private readonly string[] _paths;
 		private readonly ConcurrentDictionary<string, long> _computedFiles = new(StringComparer.OrdinalIgnoreCase);
 		private long _size;
+		private int _itemsCount;
 
 		public long Size => _size;
-		public int ItemsCount => _computedFiles.Count;
+		public int ItemsCount => _itemsCount;
 		public bool Completed { get; private set; }
 
 		public event Action<int>? ItemsCountChanged;
@@ -127,7 +128,7 @@ namespace Files.App.Utils.Storage.Operations
 			if (!hFile.IsInvalid && PInvoke.GetFileSizeEx(hFile, out size) && _computedFiles.TryAdd(path, size))
 			{
 				Interlocked.Add(ref _size, size);
-				ItemsCountChanged?.Invoke(ItemsCount);
+				ItemsCountChanged?.Invoke(Interlocked.Increment(ref _itemsCount));
 			}
 
 			return size;
