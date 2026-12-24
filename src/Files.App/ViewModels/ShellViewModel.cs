@@ -2124,8 +2124,9 @@ namespace Files.App.ViewModels
 					}
 					else
 					{
-						// Try loading thumbnail for cloud files in case they weren't cached the first time
-						if (item.SyncStatusUI.SyncStatus != CloudDriveSyncStatus.NotSynced && item.SyncStatusUI.SyncStatus != CloudDriveSyncStatus.Unknown)
+						// Try loading thumbnail for cloud files in case they weren't cached the first time, unless the layout only shows icons
+						if (UserSettingsService.FoldersSettingsService.ShowThumbnails && GetPreloadIconSize() >= 48 &&
+							item.SyncStatusUI.SyncStatus != CloudDriveSyncStatus.NotSynced && item.SyncStatusUI.SyncStatus != CloudDriveSyncStatus.Unknown)
 						{
 							_ = Task.Run(async () =>
 							{
