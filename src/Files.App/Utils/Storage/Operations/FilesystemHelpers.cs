@@ -160,9 +160,8 @@ namespace Files.App.Utils.Storage
 			if (!permanently && registerHistory && history is not null)
 				App.HistoryWrapper.AddHistory(history);
 
-			// Execute removal tasks concurrently in background
-			var sourcePaths = source.Select(x => x.Path);
-			_ = Task.WhenAll(sourcePaths.Select(jumpListService.RemoveFolderAsync));
+			// Runs in background
+			_ = RemoveFromJumpListAsync(source.Select(x => x.Path).ToList());
 
 			var itemsCount = banner.TotalItemsCount;
 
@@ -177,6 +176,16 @@ namespace Files.App.Utils.Storage
 				: StatusCenterHelper.AddCard_Recycle(token.IsCancellationRequested ? ReturnResult.Cancelled : returnStatus, source, itemsCount);
 
 			return returnStatus;
+		}
+
+		private async Task RemoveFromJumpListAsync(IReadOnlyList<string> paths)
+		{
+			await SafetyExtensions.IgnoreExceptions(async () =>
+			{
+				// Every removal loads and saves the whole jump list, so only request the ones that change it
+				var folders = (await jumpListService.GetFoldersAsync()).ToHashSet();
+				await Task.WhenAll(paths.Where(x => folders.Contains(x) || folders.Contains(x + '?')).Select(jumpListService.RemoveFolderAsync));
+			}, App.Logger);
 		}
 
 		public Task<ReturnResult> DeleteItemAsync(IStorageItemWithPath source, DeleteConfirmationPolicies showDialog, bool permanently, bool registerHistory)
@@ -504,9 +513,8 @@ namespace Files.App.Utils.Storage
 				App.HistoryWrapper.AddHistory(history);
 			}
 
-			// Execute removal tasks concurrently in background
-			var sourcePaths = source.Select(x => x.Path);
-			_ = Task.WhenAll(sourcePaths.Select(jumpListService.RemoveFolderAsync));
+			// Runs in background
+			_ = RemoveFromJumpListAsync(source.Select(x => x.Path).ToList());
 
 			var itemsCount = banner.TotalItemsCount;
 
