@@ -102,8 +102,7 @@ namespace Files.App.Utils.Storage
 				var copiedSources = GetSuccessfulResults(copyResult.Items);
 				if (copiedSources.Any())
 				{
-					var sourceMatch = await copiedSources.Select(x => sourceRename
-						.SingleOrDefault(s => s.Path.Equals(x.Source, StringComparison.OrdinalIgnoreCase))).WhereNotNull().ToListAsync();
+					var sourceMatch = await MatchSourcesAsync(copiedSources, sourceRename);
 
 					return new StorageHistory(
 						FileOperationType.Copy,
@@ -404,8 +403,7 @@ namespace Files.App.Utils.Storage
 				var recycledSources = GetSuccessfulResults(deleteResult.Items);
 				if (recycledSources.Any())
 				{
-					var sourceMatch = await recycledSources.Select(x => source.DistinctBy(x => x.Path)
-						.SingleOrDefault(s => s.Path.Equals(x.Source, StringComparison.OrdinalIgnoreCase))).WhereNotNull().ToListAsync();
+					var sourceMatch = await MatchSourcesAsync(recycledSources, source);
 
 					return new StorageHistory(
 						FileOperationType.Recycle,
@@ -567,8 +565,7 @@ namespace Files.App.Utils.Storage
 				var movedSources = GetSuccessfulResults(moveResult.Items);
 				if (movedSources.Any())
 				{
-					var sourceMatch = await movedSources.Select(x => sourceRename
-						.SingleOrDefault(s => s.Path.Equals(x.Source, StringComparison.OrdinalIgnoreCase))).WhereNotNull().ToListAsync();
+					var sourceMatch = await MatchSourcesAsync(movedSources, sourceRename);
 
 					return new(new StorageHistory(FileOperationType.Move,
 						sourceMatch,
@@ -819,8 +816,7 @@ namespace Files.App.Utils.Storage
 				var movedSources = GetSuccessfulResults(moveResult.Items);
 				if (movedSources.Any())
 				{
-					var sourceMatch = await movedSources.Select(x => source
-						.SingleOrDefault(s => s.Path.Equals(x.Source, StringComparison.OrdinalIgnoreCase))).WhereNotNull().ToListAsync();
+					var sourceMatch = await MatchSourcesAsync(movedSources, source);
 
 					// Recycle bin also stores a file starting with $I for each item
 					await DeleteItemsAsync(await movedSources.Zip(sourceMatch, (rSrc, oSrc) => new { rSrc, oSrc })
@@ -962,6 +958,21 @@ namespace Files.App.Utils.Storage
 					yield return (result, source, destination);
 				}
 			}
+		}
+
+		// Finds the requested item of each result without searching the whole list for every result
+		private static Task<IList<IStorageItemWithPath>> MatchSourcesAsync(IEnumerable<(ShellOperationItemResult Result, string Source, string Destination)> results, IEnumerable<IStorageItemWithPath> source)
+		{
+			return Task.Run<IList<IStorageItemWithPath>>(() =>
+			{
+				var sources = source.ToLookup(x => x.Path, StringComparer.OrdinalIgnoreCase);
+
+				// Prefer the exact name, since a case-sensitive folder can contain names that only differ in case
+				return results
+					.Select(x => sources[x.Source].FirstOrDefault(s => s.Path == x.Source) ?? sources[x.Source].FirstOrDefault())
+					.WhereNotNull()
+					.ToList();
+			});
 		}
 
 		private static string? GetRecycleMetadataPath(string recyclePath)
