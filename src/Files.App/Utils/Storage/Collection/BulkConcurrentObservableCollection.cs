@@ -415,12 +415,10 @@ namespace Files.App.Utils.Storage
 
 		public void Order(Func<List<T>, IEnumerable<T>> func)
 		{
-			IEnumerable<T> result;
 			lock (syncRoot)
 			{
-				result = func.Invoke(collection);
-
-				ReplaceRange(0, result);
+				// Evaluated once here, since reading the result again would sort it again
+				ReplaceRange(0, func.Invoke(collection).ToList());
 			}
 		}
 
