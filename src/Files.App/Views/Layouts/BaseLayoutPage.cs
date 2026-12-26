@@ -975,6 +975,14 @@ namespace Files.App.Views.Layouts
 			if (parameter is not null && !parameter.IsLayoutSwitch)
 			{
 				var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
+
+				// Emptying the list deselects its items one by one, which freezes the app when many are selected
+				if (selectedItems?.Count > 1000)
+				{
+					SelectedItems = [];
+					shellViewModel.DetachFilesAndFolders();
+				}
+
 				shellViewModel.CancelLoadAndClearFiles();
 			}
 		}
