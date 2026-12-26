@@ -4,8 +4,10 @@
 using Files.Shared.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
+using System.Globalization;
 using System.IO;
 using System.IO.Enumeration;
+using System.Text;
 using System.Text.RegularExpressions;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
@@ -51,6 +53,9 @@ namespace Files.App.Utils.Storage
 		private bool hasRaisedTick;
 
 		private bool IsAQSQuery => Query is not null && (Query.StartsWith('$') || Query.Contains(':', StringComparison.Ordinal));
+
+		// The index ranks the suggestions, and finds words that are separated differently in a name ("my file" finds "my_file")
+		private bool IsIndexNeeded => MaxItemCount > 0 || Query is null || !Query.All(x => char.IsLetterOrDigit(x) || x is '.');
 
 		private string QueryWithWildcard
 		{
@@ -512,16 +517,24 @@ namespace Files.App.Utils.Storage
 					return;
 				}
 
-				if (storageFolder is SystemStorageFolder && !DriveHelpers.IsMtpPath(folder) && !await IsFullyIndexedAsync(storageFolder))
+				var countBefore = results.Count;
+				if (storageFolder is SystemStorageFolder && !DriveHelpers.IsMtpPath(folder))
 				{
-					await SearchWithWin32Async(folder, false, results, token);
-					return;
+					var isIndexed = await IsFullyIndexedAsync(storageFolder);
+					if (!isIndexed || !IsIndexNeeded)
+					{
+						// Reading the disk is much faster than the index. Like the index, leave out the content of hidden folders unless nothing else is found.
+						await SearchWithWin32Async(folder, false, results, token, skipHiddenFolders: isIndexed);
+						if (isIndexed && results.Count == countBefore)
+							await SearchWithWin32Async(folder, false, results, token);
+
+						return;
+					}
 				}
 
 				var hiddenOnlyFromWin32 = false;
 				if (storageFolder is not null)
 				{
-					var countBefore = results.Count;
 					await SearchAsync(storageFolder, results, token);
 					hiddenOnlyFromWin32 = results.Count != countBefore;
 				}
@@ -542,29 +555,29 @@ namespace Files.App.Utils.Storage
 			}
 		}
 
-		private Task SearchWithWin32Async(string folder, bool hiddenOnly, IList<ListedItem> results, CancellationToken token)
+		private Task SearchWithWin32Async(string folder, bool hiddenOnly, IList<ListedItem> results, CancellationToken token, bool skipHiddenFolders = false)
 		{
 			return Task.Factory.StartNew(
-				() => SearchWithWin32(folder, hiddenOnly, results, token),
+				() => SearchWithWin32(folder, hiddenOnly, skipHiddenFolders, results, token),
 				token,
 				TaskCreationOptions.LongRunning,
 				TaskScheduler.Default)
 				.WaitAsync(token);
 		}
 
-		private void SearchWithWin32(string root, bool hiddenOnly, IList<ListedItem> results, CancellationToken token)
+		private void SearchWithWin32(string root, bool isRootHiddenOnly, bool skipHiddenFolders, IList<ListedItem> results, CancellationToken token)
 		{
 			var expression = FileSystemName.TranslateWin32Expression($"*{QueryWithWildcard}");
 			var showHiddenItems = UserSettingsService.FoldersSettingsService.ShowHiddenItems;
 			var showProtectedSystemFiles = UserSettingsService.FoldersSettingsService.ShowProtectedSystemFiles;
 			var showDotFiles = UserSettingsService.FoldersSettingsService.ShowDotFiles;
 
-			var pendingFolders = new Queue<(string Path, bool UseFindTimeout)>();
-			pendingFolders.Enqueue((root, RequiresFindTimeout(root)));
+			var pendingFolders = new Queue<(string Path, bool UseFindTimeout, bool HiddenOnly)>();
+			pendingFolders.Enqueue((root, RequiresFindTimeout(root), isRootHiddenOnly));
 
 			while (pendingFolders.TryDequeue(out var pendingFolder))
 			{
-				var (folder, useFindTimeout) = pendingFolder;
+				var (folder, useFindTimeout, hiddenOnly) = pendingFolder;
 				if (token.IsCancellationRequested || results.Count >= UsedMaxItemCount)
 					return;
 
@@ -581,16 +594,16 @@ namespace Files.App.Utils.Storage
 
 						var attributes = (FileAttributes)findData.dwFileAttributes;
 						var isDirectory = attributes.HasFlag(FileAttributes.Directory);
+						var isHidden = attributes.HasFlag(FileAttributes.Hidden);
 						var reparseTag = attributes.HasFlag(FileAttributes.ReparsePoint) ? findData.dwReserved0 : 0;
 
 						if (isDirectory && !IsNameSurrogateReparseTag(reparseTag))
-							pendingFolders.Enqueue((Path.Combine(folder, fileName), useFindTimeout || IsCloudFilesReparseTag(reparseTag)));
+							pendingFolders.Enqueue((Path.Combine(folder, fileName), useFindTimeout || IsCloudFilesReparseTag(reparseTag), hiddenOnly || (skipHiddenFolders && isHidden)));
 
-						if (!FileSystemName.MatchesWin32Expression(expression, fileName))
+						if (!IsNameMatch(expression, fileName))
 							continue;
 
 						var isSystem = attributes.HasFlag(FileAttributes.System);
-						var isHidden = attributes.HasFlag(FileAttributes.Hidden);
 						var startWithDot = fileName.StartsWith('.');
 						var isShortcut = !isDirectory && FileExtensionHelpers.IsShortcutOrUrlFile(fileName);
 
@@ -618,6 +631,15 @@ namespace Files.App.Utils.Storage
 
 				RaiseSearchTickIfDue(token);
 			}
+		}
+
+		// Accents are ignored, like in the index
+		private bool IsNameMatch(string expression, string fileName)
+		{
+			var query = Query ?? string.Empty;
+			return FileSystemName.MatchesWin32Expression(expression, fileName) ||
+				!(Ascii.IsValid(query) && Ascii.IsValid(fileName)) &&
+				CultureInfo.InvariantCulture.CompareInfo.IndexOf(fileName, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
 		}
 
 		private static FindCloseSafeHandle? FindFirstFile(string folder, bool useTimeout, out WIN32_FIND_DATAW findData, CancellationToken token, bool matchAll = true)
