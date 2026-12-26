@@ -43,6 +43,8 @@ namespace Files.App.Utils.Storage
 
 	public partial class ShellStorageFile : BaseStorageFile
 	{
+		private readonly ShellFileItem item;
+
 		public override string Path { get; }
 		public override string Name { get; }
 		public override string DisplayName => Name;
@@ -61,6 +63,7 @@ namespace Files.App.Utils.Storage
 
 		public ShellStorageFile(ShellFileItem item)
 		{
+			this.item = item;
 			Name = item.FileName
 				?? throw new IO.InvalidDataException("The shell item does not have a file name.");
 			Path = item.RecyclePath // True path on disk
@@ -107,7 +110,8 @@ namespace Files.App.Utils.Storage
 		public override bool IsOfType(StorageItemTypes type) => type is StorageItemTypes.File;
 
 		public override IAsyncOperation<BaseStorageFolder?> GetParentAsync() => throw new NotSupportedException();
-		public override IAsyncOperation<BaseBasicProperties> GetBasicPropertiesAsync() => GetBasicProperties().AsAsyncOperation();
+		public override IAsyncOperation<BaseBasicProperties> GetBasicPropertiesAsync()
+			=> Task.FromResult<BaseBasicProperties>(new ShellFileBasicProperties(item)).AsAsyncOperation();
 
 		public override IAsyncAction CopyAndReplaceAsync(IStorageFile fileToReplace) => throw new NotSupportedException();
 		public override IAsyncOperation<BaseStorageFile?> CopyAsync(IStorageFolder destinationFolder) => throw new NotSupportedException();
@@ -169,15 +173,6 @@ namespace Files.App.Utils.Storage
 
 		public override IAsyncAction RenameAsync(string desiredName) => throw new NotSupportedException();
 		public override IAsyncAction RenameAsync(string desiredName, NameCollisionOption option) => throw new NotSupportedException();
-
-		private Task<BaseBasicProperties> GetBasicProperties()
-		{
-			if (GetFile(Path) is ShellFileItem file)
-			{
-				return Task.FromResult<BaseBasicProperties>(new ShellFileBasicProperties(file));
-			}
-			return Task.FromResult(new BaseBasicProperties());
-		}
 
 		private sealed partial class ShellFileBasicProperties : BaseBasicProperties
 		{

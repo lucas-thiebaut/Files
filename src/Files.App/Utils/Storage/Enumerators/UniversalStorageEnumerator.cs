@@ -32,6 +32,9 @@ namespace Files.App.Utils.Storage
 			uint count = 0;
 			var firstRound = true;
 
+			// Shell folders start again from the first item for each batch, so every batch is larger than the previous one
+			uint nextBatchSize = 300;
+
 			IUserSettingsService userSettingsService = Ioc.Default.GetRequiredService<IUserSettingsService>();
 			bool calculateFolderSizes = userSettingsService.FoldersSettingsService.CalculateFolderSizes;
 
@@ -39,7 +42,7 @@ namespace Files.App.Utils.Storage
 			{
 				IReadOnlyList<IStorageItem> items;
 
-				uint maxItemsToRetrieve = 300;
+				uint maxItemsToRetrieve = nextBatchSize;
 
 				if (intermediateAction is null)
 				{
@@ -51,6 +54,10 @@ namespace Files.App.Utils.Storage
 					// A small first fetch gets content on screen quickly; later rounds use full batches
 					maxItemsToRetrieve = 8;
 					firstRound = false;
+				}
+				else
+				{
+					nextBatchSize *= 2;
 				}
 
 				try
