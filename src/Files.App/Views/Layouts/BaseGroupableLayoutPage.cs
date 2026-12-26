@@ -7,6 +7,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.Runtime.InteropServices;
@@ -232,7 +233,31 @@ namespace Files.App.Views.Layouts
 
 		protected virtual void ItemManipulationModel_ClearSelectionInvoked(object? sender, EventArgs e)
 		{
-			ListViewBase.SelectedItems.Clear();
+			if (ListViewBase.SelectedItems.Count > SelectionBlockSize)
+				ClearLargeSelection();
+			else
+				ListViewBase.SelectedItems.Clear();
+		}
+
+		private bool isClearingLargeSelection;
+
+		// The list removes the first selected item and moves all the others, for each item, so start from the end instead
+		private void ClearLargeSelection()
+		{
+			var removedItems = ListViewBase.SelectedItems.ToList();
+
+			isClearingLargeSelection = true;
+			try
+			{
+				for (var index = (ListViewBase.Items.Count - 1) / SelectionBlockSize * SelectionBlockSize; index >= 0; index -= SelectionBlockSize)
+					ListViewBase.DeselectRange(new ItemIndexRange(index, SelectionBlockSize));
+			}
+			finally
+			{
+				isClearingLargeSelection = false;
+			}
+
+			FileList_SelectionChanged(ListViewBase, new SelectionChangedEventArgs(removedItems, []));
 		}
 
 		protected virtual void ItemManipulationModel_InvertSelectionInvoked(object? sender, EventArgs e)
@@ -283,6 +308,9 @@ namespace Files.App.Views.Layouts
 
 		protected virtual void FileList_SelectionChanged(object sender, SelectionChangedEventArgs? e)
 		{
+			if (isClearingLargeSelection)
+				return;
+
 			// The first item is handled right away so the change from no selection is reported
 			if (e is not null && ItemManipulationModel.IsAddingSelectedItems && IsItemSelected)
 			{

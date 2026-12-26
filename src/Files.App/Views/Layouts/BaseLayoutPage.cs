@@ -246,7 +246,10 @@ namespace Files.App.Views.Layouts
 			}
 		}
 
+		protected const int SelectionBlockSize = 1000;
+
 		private bool isSelectedItemsSorted = false;
+
 		private List<ListedItem>? selectedItems = [];
 		public List<ListedItem> SelectedItems
 		{
@@ -975,6 +978,11 @@ namespace Files.App.Views.Layouts
 			if (parameter is not null && !parameter.IsLayoutSwitch)
 			{
 				var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
+
+				// Emptying the list with many selected items freezes the app
+				if (selectedItems?.Count > SelectionBlockSize)
+					ItemManipulationModel.ClearSelection();
+
 				shellViewModel.CancelLoadAndClearFiles();
 			}
 		}
