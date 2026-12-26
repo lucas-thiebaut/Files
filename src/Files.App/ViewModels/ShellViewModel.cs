@@ -3539,6 +3539,9 @@ namespace Files.App.ViewModels
 			const int UPDATE_BATCH_SIZE = 32;
 			var sampler = new IntervalSampler(200);
 			var updateQueue = new Queue<string>();
+			var queuedUpdates = new HashSet<string>();
+			var pendingPaths = new List<string>();
+			var pendingAction = FILE_ACTION_ADDED;
 
 			var anyEdits = false;
 			ListedItem? lastItemAdded = null;
@@ -3580,6 +3583,41 @@ namespace Files.App.ViewModels
 				}
 			}
 
+			// Items are added and removed together, since each change searches the whole list
+			async Task ApplyPendingPathsAsync()
+			{
+				if (pendingPaths.Count == 0)
+					return;
+
+				var paths = pendingPaths.ToList();
+				pendingPaths.Clear();
+
+				if (pendingAction == FILE_ACTION_ADDED)
+				{
+					var itemsAdded = await AddFilesOrFoldersAsync(paths, cancellationToken);
+					lastItemAdded = itemsAdded[^1];
+					anyEdits |= itemsAdded.Any(x => x is not null);
+				}
+				else
+				{
+					// Changing only the case of a name is reported as a deletion before the rename, while the item still exists
+					anyEdits |= (await RemoveFilesOrFoldersAsync(paths.Where(x => !Path.Exists(x)))).Count > 0;
+				}
+			}
+
+			async Task UpdateNextItemsAsync()
+			{
+				if (updateQueue.Count == 0)
+					return;
+
+				var itemsToUpdate = new List<string>();
+				for (var i = 0; i < UPDATE_BATCH_SIZE && updateQueue.Count > 0; i++)
+					itemsToUpdate.Add(updateQueue.Dequeue());
+
+				queuedUpdates.ExceptWith(itemsToUpdate);
+				await UpdateFilesOrFoldersAsync(itemsToUpdate, hasSyncStatus);
+			}
+
 			try
 			{
 				while (!cancellationToken.IsCancellationRequested)
@@ -3596,28 +3634,21 @@ namespace Files.App.ViewModels
 
 							try
 							{
-								switch (operation.Action)
+								var action = operation.Action is FILE_ACTION_RENAMED_NEW_NAME ? FILE_ACTION_ADDED : operation.Action;
+								if (action != FILE_ACTION_MODIFIED && (action != pendingAction || pendingPaths.Count == UPDATE_BATCH_SIZE))
+									await ApplyPendingPathsAsync();
+
+								switch (action)
 								{
 									case FILE_ACTION_ADDED:
-									case FILE_ACTION_RENAMED_NEW_NAME:
-										lastItemAdded = await AddFileOrFolderAsync(operation.FileName, cancellationToken);
-										if (lastItemAdded is not null)
-											anyEdits = true;
+									case FILE_ACTION_REMOVED:
+										pendingAction = action;
+										pendingPaths.Add(operation.FileName);
 										break;
 
 									case FILE_ACTION_MODIFIED:
-										if (!updateQueue.Contains(operation.FileName))
+										if (queuedUpdates.Add(operation.FileName))
 											updateQueue.Enqueue(operation.FileName);
-										break;
-
-									case FILE_ACTION_REMOVED:
-										// Changing only the case of a name is reported as a deletion before the rename, while the item still exists
-										if (Path.Exists(operation.FileName))
-											break;
-
-										var itemRemoved = await RemoveFileOrFolderAsync(operation.FileName);
-										if (itemRemoved is not null)
-											anyEdits = true;
 										break;
 
 									case FILE_ACTION_RENAMED_OLD_NAME:
@@ -3662,6 +3693,7 @@ namespace Files.App.ViewModels
 											// The icon, size and extended properties depend on the extension
 											if (isExtensionChanged)
 											{
+												queuedUpdates.Add(newPath);
 												updateQueue.Enqueue(newPath);
 												_ = LoadExtendedItemPropertiesAsync(renamed);
 											}
@@ -3679,20 +3711,14 @@ namespace Files.App.ViewModels
 											break;
 
 										var (addedPaths, removedPaths) = GetLostChanges(operation.FileName);
-										foreach (var removedPath in removedPaths)
+										anyEdits |= (await RemoveFilesOrFoldersAsync(removedPaths)).Count > 0;
+
+										foreach (var addedBatch in addedPaths.Chunk(UPDATE_BATCH_SIZE))
 										{
 											if (cancellationToken.IsCancellationRequested || !IsShownFolder(operation.FileName))
 												break;
 
-											anyEdits |= await RemoveFileOrFolderAsync(removedPath) is not null;
-										}
-
-										foreach (var addedPath in addedPaths)
-										{
-											if (cancellationToken.IsCancellationRequested || !IsShownFolder(operation.FileName))
-												break;
-
-											if (await AddFileOrFolderAsync(addedPath, cancellationToken) is { } itemAdded)
+											if ((await AddFilesOrFoldersAsync(addedBatch, cancellationToken)).LastOrDefault(x => x is not null) is { } itemAdded)
 											{
 												lastItemAdded = itemAdded;
 												anyEdits = true;
@@ -3733,21 +3759,11 @@ namespace Files.App.ViewModels
 								await HandleChangesOccurredAsync();
 						}
 
-						var itemsToUpdate = new List<string>();
-						for (var i = 0; i < UPDATE_BATCH_SIZE && updateQueue.Count > 0; i++)
-							itemsToUpdate.Add(updateQueue.Dequeue());
-
-						await UpdateFilesOrFoldersAsync(itemsToUpdate, hasSyncStatus);
+						await SafetyExtensions.IgnoreExceptions(ApplyPendingPathsAsync, App.Logger);
+						await UpdateNextItemsAsync();
 					}
 
-					if (updateQueue.Count > 0)
-					{
-						var itemsToUpdate = new List<string>();
-						for (var i = 0; i < UPDATE_BATCH_SIZE && updateQueue.Count > 0; i++)
-							itemsToUpdate.Add(updateQueue.Dequeue());
-
-						await UpdateFilesOrFoldersAsync(itemsToUpdate, hasSyncStatus);
-					}
+					await UpdateNextItemsAsync();
 
 					if (anyEdits && sampler.CheckNow())
 						await HandleChangesOccurredAsync();
@@ -3769,7 +3785,7 @@ namespace Files.App.ViewModels
 				UniversalStorageEnumerator.AddFileAsync(ShellStorageFile.FromShellItem(item), currentStorageFolder, addFilesCTS.Token);
 		}
 
-		private async Task AddFileOrFolderAsync(ListedItem? item, CancellationToken cancellationToken = default, string? parentPath = null)
+		private async Task AddFileOrFolderAsync(ListedItem? item)
 		{
 			if (item is null)
 				return;
@@ -3783,32 +3799,69 @@ namespace Files.App.ViewModels
 				return;
 			}
 
-			// The folder may have been left while waiting
-			if (cancellationToken.IsCancellationRequested || (parentPath is not null && !IsShownFolder(parentPath)))
-			{
-				enumFolderSemaphore.Release();
-				return;
-			}
-
 			if (!filesAndFolders.ToList().Any(x => x.GetRequiredPath().Equals(item.GetRequiredPath(), StringComparison.OrdinalIgnoreCase))) // Avoid adding duplicate items
-			{
-				filesAndFolders.Add(item);
-
-				if (UserSettingsService.FoldersSettingsService.AreAlternateStreamsVisible)
-				{
-					// New file added, enumerate ADS
-					foreach (var ads in Win32Helper.GetAlternateStreams(item.GetRequiredPath()))
-					{
-						var adsItem = Win32StorageEnumerator.GetAlternateStream(ads, item);
-						filesAndFolders.Add(adsItem);
-					}
-				}
-			}
+				AddItemAndAlternateStreams(item);
 
 			enumFolderSemaphore.Release();
 		}
 
-		private async Task<ListedItem?> AddFileOrFolderAsync(string fileOrFolderPath, CancellationToken cancellationToken = default)
+		private void AddItemAndAlternateStreams(ListedItem item)
+		{
+			filesAndFolders.Add(item);
+
+			if (UserSettingsService.FoldersSettingsService.AreAlternateStreamsVisible)
+			{
+				// New file added, enumerate ADS
+				foreach (var ads in Win32Helper.GetAlternateStreams(item.GetRequiredPath()))
+				{
+					var adsItem = Win32StorageEnumerator.GetAlternateStream(ads, item);
+					filesAndFolders.Add(adsItem);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Adds the items that aren't listed yet. Returns an item for each path, or null when it can't be shown.
+		/// </summary>
+		private async Task<List<ListedItem?>> AddFilesOrFoldersAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+		{
+			var items = new List<ListedItem?>();
+			foreach (var path in paths)
+				items.Add(await SafetyExtensions.IgnoreExceptions(() => CreateListedItemAsync(path), App.Logger));
+
+			try
+			{
+				await enumFolderSemaphore.WaitAsync(semaphoreCTS.Token);
+			}
+			catch (OperationCanceledException)
+			{
+				return items.ConvertAll(_ => (ListedItem?)null);
+			}
+
+			try
+			{
+				var listedPaths = filesAndFolders.ToList().Select(x => x.GetRequiredPath()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				for (var i = 0; i < items.Count; i++)
+				{
+					if (items[i] is not { } item)
+						continue;
+
+					// The folder may have been left while waiting
+					if (cancellationToken.IsCancellationRequested || !IsShownFolder(Path.GetDirectoryName(paths[i])!))
+						items[i] = null;
+					else if (listedPaths.Add(item.GetRequiredPath()))
+						AddItemAndAlternateStreams(item);
+				}
+			}
+			finally
+			{
+				enumFolderSemaphore.Release();
+			}
+
+			return items;
+		}
+
+		private async Task<ListedItem?> CreateListedItemAsync(string fileOrFolderPath)
 		{
 			FINDEX_INFO_LEVELS findInfoLevel = FINDEX_INFO_LEVELS.FindExInfoBasic;
 			var additionalFlags = FIND_FIRST_EX_CASE_SENSITIVE;
@@ -3838,24 +3891,22 @@ namespace Files.App.ViewModels
 			var parentPath = Directory.GetParent(fileOrFolderPath)?.FullName
 				?? throw new InvalidOperationException("The added item does not have a parent directory.");
 
-			ListedItem? listedItem;
-
 			// FILE_ATTRIBUTE_DIRECTORY
-			if ((findData.dwFileAttributes & 0x10) > 0)
-				listedItem = await Win32StorageEnumerator.GetFolder(findData, parentPath, IsValidGitDirectory, addFilesCTS.Token);
-			else
-				listedItem = await Win32StorageEnumerator.GetFile(findData, parentPath, IsValidGitDirectory, addFilesCTS.Token);
-
-			if (listedItem is null)
-				return null;
-
-			await AddFileOrFolderAsync(listedItem, cancellationToken, parentPath);
-
-			return cancellationToken.IsCancellationRequested || !IsShownFolder(parentPath) ? null : listedItem;
+			return (findData.dwFileAttributes & 0x10) > 0
+				? await Win32StorageEnumerator.GetFolder(findData, parentPath, IsValidGitDirectory, addFilesCTS.Token)
+				: await Win32StorageEnumerator.GetFile(findData, parentPath, IsValidGitDirectory, addFilesCTS.Token);
 		}
 
 		private async Task<(ListedItem Item, CloudDriveSyncStatus? SyncStatus, long? Size, DateTimeOffset Created, DateTimeOffset Modified)?> GetFileOrFolderUpdateInfoAsync(ListedItem item, bool hasSyncStatus)
 		{
+			// The size and dates of a regular file are read directly, creating a StorageFile for them is much slower
+			if (item.PrimaryItemAttribute == StorageItemTypes.File && !hasSyncStatus)
+			{
+				var fileInfo = await Task.Run(() => new FileInfo(item.GetRequiredPath()) is { Exists: true } info ? info : null);
+				if (fileInfo?.Attributes.HasFlag(FileAttributes.ReparsePoint) is false)
+					return (item, null, fileInfo.Length, fileInfo.CreationTime, fileInfo.LastWriteTime);
+			}
+
 			IStorageItem? storageItem = null;
 			if (item.PrimaryItemAttribute == StorageItemTypes.File)
 				storageItem = (await GetFileFromPathAsync(item.GetRequiredPath())).Result;
@@ -3897,9 +3948,12 @@ namespace Files.App.ViewModels
 
 		private async Task UpdateFilesOrFoldersAsync(IEnumerable<string> paths, bool hasSyncStatus)
 		{
+			var pathsToUpdate = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			var itemsToUpdate = GetItemsToUpdate().ToLookup(x => x.ItemPath, StringComparer.OrdinalIgnoreCase);
+
 			foreach (var path in paths)
 			{
-				var item = filesAndFolders.ToList().FirstOrDefault(x => x.GetRequiredPath().Equals(path, StringComparison.OrdinalIgnoreCase));
+				var item = itemsToUpdate[path].FirstOrDefault();
 				if (item is not null && item.NeedsDelayedThumbnailLoad)
 				{
 					App.Logger.LogInformation("FILE_ACTION_MODIFIED thumbnail retry triggered [{Id}] '{Extension}'.", path.GetHashCode(), Path.GetExtension(path));
@@ -3942,7 +3996,7 @@ namespace Files.App.ViewModels
 
 			try
 			{
-				var matchingItems = filesAndFolders.ToList().Where(x => paths.Any(p => p.Equals(x.ItemPath, StringComparison.OrdinalIgnoreCase))).ToList();
+				var matchingItems = GetItemsToUpdate();
 				var results = await Task.WhenAll(matchingItems.Select(x => SafetyExtensions.IgnoreExceptions(() => GetFileOrFolderUpdateInfoAsync(x, hasSyncStatus), App.Logger)));
 				await Task.WhenAll(matchingItems.Select(ShellPropertyValueLoader.ReloadAsync));
 
@@ -3996,24 +4050,33 @@ namespace Files.App.ViewModels
 			{
 				enumFolderSemaphore.Release();
 			}
+
+			List<ListedItem> GetItemsToUpdate()
+				=> filesAndFolders.ToList().Where(x => x.ItemPath is not null && pathsToUpdate.Contains(x.ItemPath)).ToList();
 		}
 
 		public async Task<ListedItem?> RemoveFileOrFolderAsync(string path)
+			=> (await RemoveFilesOrFoldersAsync([path])).FirstOrDefault();
+
+		private async Task<List<ListedItem>> RemoveFilesOrFoldersAsync(IEnumerable<string> paths)
 		{
+			var pathsToRemove = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			if (pathsToRemove.Count == 0)
+				return [];
+
 			try
 			{
 				await enumFolderSemaphore.WaitAsync(semaphoreCTS.Token);
 			}
 			catch (OperationCanceledException)
 			{
-				return null;
+				return [];
 			}
 
 			try
 			{
-				var matchingItem = filesAndFolders.ToList().FirstOrDefault(x => x.GetRequiredPath().Equals(path, StringComparison.OrdinalIgnoreCase));
-
-				if (matchingItem is not null)
+				var matchingItems = filesAndFolders.ToList().Where(x => pathsToRemove.Remove(x.GetRequiredPath())).ToList();
+				foreach (var matchingItem in matchingItems)
 				{
 					filesAndFolders.Remove(matchingItem);
 
@@ -4029,16 +4092,14 @@ namespace Files.App.ViewModels
 						foreach (var adsItem in filesAndFolders.ToArray().Where(x => x is AlternateStreamItem ads && ads.MainStreamPath.Equals(matchingItem.ItemPath, StringComparison.OrdinalIgnoreCase)))
 							filesAndFolders.Remove(adsItem);
 					}
-
-					return matchingItem;
 				}
+
+				return matchingItems;
 			}
 			finally
 			{
 				enumFolderSemaphore.Release();
 			}
-
-			return null;
 		}
 
 		public async Task RefreshAlternateStreamsAsync(string streamPath)
