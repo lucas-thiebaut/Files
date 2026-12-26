@@ -997,6 +997,10 @@ namespace Files.App.Utils.Storage
 						{
 							var tag = dbInstance.GetTags(sourcePath, null);
 
+							// An untagged file has nothing to copy, unless it replaced a tagged file whose entry must be cleared
+							if (tag.Length == 0 && e.SourceItem is { IsFolder: false } && dbInstance.GetTags(destination, null).Length == 0)
+								return;
+
 							dbInstance.SetTags(destination, FileTagsHelper.GetFileFRN(destination), tag); // copy tag to new files
 							using var si = new ShellItem(destination);
 							if (si.IsFolder) // File tag is not copied automatically for folders
@@ -1004,7 +1008,7 @@ namespace Files.App.Utils.Storage
 								_ = FileTagsHelper.WriteFileTagAsync(destination, tag);
 							}
 						}
-						else
+						else if (dbInstance.GetTags(sourcePath, null).Length > 0)
 						{
 							dbInstance.UpdateTag(sourcePath, FileTagsHelper.GetFileFRN(destination), destination); // move tag to new files
 						}
