@@ -232,24 +232,23 @@ namespace Files.App.Utils.Shell
 		/// <summary>Arguments supplied to Shell file-operation events.</summary>
 		public class ShellFileOpEventArgs : EventArgs
 		{
+			private readonly IShellItem? source, destinationFolder, destination;
+
 			internal ShellFileOpEventArgs(_TRANSFER_SOURCE_FLAGS flags = _TRANSFER_SOURCE_FLAGS.TSF_NORMAL, IShellItem? source = null, IShellItem? destinationFolder = null, IShellItem? destination = null, string? name = null, HRESULT result = default)
 			{
 				Flags = flags;
-				if (source is not null)
-					SourceItem = ShellItem.Open(source);
-				if (destinationFolder is not null)
-					DestFolder = ShellItem.Open(destinationFolder);
-				if (destination is not null)
-					DestItem = ShellItem.Open(destination);
+				this.source = source;
+				this.destinationFolder = destinationFolder;
+				this.destination = destination;
 				Name = name;
 				Result = result;
 			}
 
 			/// <summary>Gets the destination folder.</summary>
-			public ShellItem? DestFolder { get; }
+			public ShellItem? DestFolder => field ??= Open(destinationFolder);
 
 			/// <summary>Gets the destination item.</summary>
-			public ShellItem? DestItem { get; }
+			public ShellItem? DestItem => field ??= Open(destination);
 
 			/// <summary>Gets the transfer flags.</summary>
 			public _TRANSFER_SOURCE_FLAGS Flags { get; }
@@ -261,7 +260,11 @@ namespace Files.App.Utils.Shell
 			public HRESULT Result { get; }
 
 			/// <summary>Gets the source item.</summary>
-			public ShellItem? SourceItem { get; }
+			public ShellItem? SourceItem => field ??= Open(source);
+
+			// Opened on first use, since most events only need some of the items
+			private static ShellItem? Open(IShellItem? item)
+				=> item is null ? null : ShellItem.Open(item);
 		}
 
 		/// <summary>Arguments supplied to the <see cref="PostNewItem"/> event.</summary>
