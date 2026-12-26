@@ -73,7 +73,7 @@ namespace Files.App.ViewModels
 		private readonly IContentPageContext ContentPageContext = Ioc.Default.GetRequiredService<IContentPageContext>();
 
 		// Only used for Binding and ApplyFilesAndFoldersChangesAsync, don't manipulate on this!
-		public GroupableBulkConcurrentObservableCollection<ListedItem> FilesAndFolders { get; private set; }
+		public GroupableBulkConcurrentObservableCollection<ListedItem> FilesAndFolders { get; }
 
 		// Number of folders in FilesAndFolders
 		public int FoldersCount { get; private set; }
@@ -983,19 +983,6 @@ namespace Files.App.ViewModels
 		}
 
 		private bool IsLoadingCancelled { get; set; }
-
-		/// <summary>
-		/// Continues with a new empty list, so that the page being left keeps its own.
-		/// </summary>
-		public void DetachFilesAndFolders()
-		{
-			FilesAndFolders = new()
-			{
-				ItemGroupKeySelector = FilesAndFolders.ItemGroupKeySelector,
-				GetGroupHeaderInfo = FilesAndFolders.GetGroupHeaderInfo,
-				GetExtendedGroupHeaderInfo = FilesAndFolders.GetExtendedGroupHeaderInfo
-			};
-		}
 
 		public void CancelLoadAndClearFiles()
 		{
