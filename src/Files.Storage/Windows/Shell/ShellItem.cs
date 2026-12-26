@@ -123,6 +123,13 @@ namespace Files.Storage
 			shellItem = item;
 		}
 
+		public ShellItem(ShellFolder folder, string name)
+		{
+			HRESULT result = PInvoke.SHCreateItemFromRelativeName(folder.IShellItem, name, null, out IShellItem item);
+			result.ThrowOnFailure();
+			shellItem = item;
+		}
+
 		public ShellItem(ShellPidl pidl)
 		{
 			byte[] bytes = pidl.GetBytes();

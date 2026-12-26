@@ -238,12 +238,13 @@ namespace Files.App.Utils.Storage
 				}
 
 				var shellOperationResult = new ShellOperationResult();
+				var itemOpener = new ShellItemOpener();
 
 				for (var i = 0; i < fileToDeletePath.Length; i++)
 				{
 					if (!SafetyExtensions.IgnoreExceptions(() =>
 					{
-						using var shi = new ShellItem(fileToDeletePath[i]);
+						using var shi = itemOpener.OpenItem(fileToDeletePath[i]);
 
 						op.QueueDeleteOperation(shi);
 					}))
@@ -444,12 +445,13 @@ namespace Files.App.Utils.Storage
 
 				// Most items go to the same folder, which only has to be opened once
 				var destinationFolders = new Dictionary<string, ShellFolder>();
+				var itemOpener = new ShellItemOpener();
 
 				for (var i = 0; i < fileToMovePath.Length; i++)
 				{
 					if (!SafetyExtensions.IgnoreExceptions(() =>
 					{
-						using ShellItem shi = new(fileToMovePath[i]);
+						using var shi = itemOpener.OpenItem(fileToMovePath[i]);
 						var destinationFolderPath = Path.GetDirectoryName(moveDestination[i])
 							?? throw new ArgumentException("The move destination must include a parent folder.", nameof(moveDestination));
 						if (!destinationFolders.TryGetValue(destinationFolderPath, out var shd))
@@ -587,12 +589,13 @@ namespace Files.App.Utils.Storage
 
 				// Most items go to the same folder, which only has to be opened once
 				var destinationFolders = new Dictionary<string, ShellFolder>();
+				var itemOpener = new ShellItemOpener();
 
 				for (var i = 0; i < fileToCopyPath.Length; i++)
 				{
 					if (!SafetyExtensions.IgnoreExceptions(() =>
 					{
-						using ShellItem shi = new(fileToCopyPath[i]);
+						using var shi = itemOpener.OpenItem(fileToCopyPath[i]);
 						var destinationFolderPath = Path.GetDirectoryName(copyDestination[i])
 							?? throw new ArgumentException("The copy destination must include a parent folder.", nameof(copyDestination));
 						if (!destinationFolders.TryGetValue(destinationFolderPath, out var shd))
