@@ -443,13 +443,26 @@ namespace Files.App.Views.Layouts
 
 		}
 
+		[DynamicWindowsRuntimeCast(typeof(ListViewItem))]
 		protected override void OnSelectionChanged(SelectionChangedEventArgs e)
 		{
-			foreach (var item in e.AddedItems)
-				SetCheckboxSelectionState(item);
+			// Finding the container of an item searches the whole list, so many changes are applied to the shown containers instead
+			if (FileList.ItemsPanelRoot is { } panel && e.AddedItems.Count + e.RemovedItems.Count > panel.Children.Count)
+			{
+				foreach (var child in panel.Children)
+				{
+					if (child is ListViewItem { Content: ListedItem item } container)
+						SetCheckboxSelectionState(item, container);
+				}
+			}
+			else
+			{
+				foreach (var item in e.AddedItems)
+					SetCheckboxSelectionState(item);
 
-			foreach (var item in e.RemovedItems)
-				SetCheckboxSelectionState(item);
+				foreach (var item in e.RemovedItems)
+					SetCheckboxSelectionState(item);
+			}
 
 			UpdateSelectAllCheckboxState();
 		}
