@@ -442,6 +442,9 @@ namespace Files.App.Utils.Storage
 
 				op.Options |= !overwriteOnMove ? FILEOPERATION_FLAGS.FOFX_PRESERVEFILEEXTENSIONS | FILEOPERATION_FLAGS.FOF_RENAMEONCOLLISION : FILEOPERATION_FLAGS.FOF_NOCONFIRMATION;
 
+				// Most items go to the same folder, which only has to be opened once
+				var destinationFolders = new Dictionary<string, ShellFolder>();
+
 				for (var i = 0; i < fileToMovePath.Length; i++)
 				{
 					if (!SafetyExtensions.IgnoreExceptions(() =>
@@ -449,7 +452,8 @@ namespace Files.App.Utils.Storage
 						using ShellItem shi = new(fileToMovePath[i]);
 						var destinationFolderPath = Path.GetDirectoryName(moveDestination[i])
 							?? throw new ArgumentException("The move destination must include a parent folder.", nameof(moveDestination));
-						using ShellFolder shd = new(destinationFolderPath);
+						if (!destinationFolders.TryGetValue(destinationFolderPath, out var shd))
+							destinationFolders[destinationFolderPath] = shd = new(destinationFolderPath);
 
 						op.QueueMoveOperation(shi, shd, Path.GetFileName(moveDestination[i]));
 					}))
@@ -581,6 +585,9 @@ namespace Files.App.Utils.Storage
 
 				op.Options |= !overwriteOnCopy ? FILEOPERATION_FLAGS.FOFX_PRESERVEFILEEXTENSIONS | FILEOPERATION_FLAGS.FOF_RENAMEONCOLLISION : FILEOPERATION_FLAGS.FOF_NOCONFIRMATION;
 
+				// Most items go to the same folder, which only has to be opened once
+				var destinationFolders = new Dictionary<string, ShellFolder>();
+
 				for (var i = 0; i < fileToCopyPath.Length; i++)
 				{
 					if (!SafetyExtensions.IgnoreExceptions(() =>
@@ -588,7 +595,8 @@ namespace Files.App.Utils.Storage
 						using ShellItem shi = new(fileToCopyPath[i]);
 						var destinationFolderPath = Path.GetDirectoryName(copyDestination[i])
 							?? throw new ArgumentException("The copy destination must include a parent folder.", nameof(copyDestination));
-						using ShellFolder shd = new(destinationFolderPath);
+						if (!destinationFolders.TryGetValue(destinationFolderPath, out var shd))
+							destinationFolders[destinationFolderPath] = shd = new(destinationFolderPath);
 
 						var fileName = GetIncrementalName(overwriteOnCopy, copyDestination[i], fileToCopyPath[i]);
 						// Perform a copy operation
