@@ -13,9 +13,10 @@ namespace Files.App.Utils.Storage.Operations
 		private readonly string[] _paths;
 		private readonly ConcurrentDictionary<string, long> _computedFiles = new(StringComparer.OrdinalIgnoreCase);
 		private long _size;
+		private int _itemsCount;
 
 		public long Size => _size;
-		public int ItemsCount => _computedFiles.Count;
+		public int ItemsCount => _itemsCount;
 		public bool Completed { get; private set; }
 
 		public event Action<int>? ItemsCountChanged;
@@ -91,7 +92,8 @@ namespace Files.App.Utils.Storage.Operations
 										}
 										else
 										{
-											ComputeFileSize(itemPath);
+											// The size is already known here, opening each file to read it again is slow on a network share
+											AddFileSize(itemPath, (long)findData.nFileSizeHigh << 32 | findData.nFileSizeLow);
 										}
 
 										if (token.IsCancellationRequested)
@@ -124,13 +126,19 @@ namespace Files.App.Utils.Storage.Operations
 				0,
 				null);
 
-			if (!hFile.IsInvalid && PInvoke.GetFileSizeEx(hFile, out size) && _computedFiles.TryAdd(path, size))
-			{
-				Interlocked.Add(ref _size, size);
-				ItemsCountChanged?.Invoke(ItemsCount);
-			}
+			if (!hFile.IsInvalid && PInvoke.GetFileSizeEx(hFile, out size))
+				AddFileSize(path, size);
 
 			return size;
+		}
+
+		private void AddFileSize(string path, long size)
+		{
+			if (!_computedFiles.TryAdd(path, size))
+				return;
+
+			Interlocked.Add(ref _size, size);
+			ItemsCountChanged?.Invoke(Interlocked.Increment(ref _itemsCount));
 		}
 
 		public void ForceComputeFileSize(string path)
