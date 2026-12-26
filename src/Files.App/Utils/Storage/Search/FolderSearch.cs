@@ -4,6 +4,7 @@
 using Files.Shared.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.IO.Enumeration;
@@ -46,6 +47,8 @@ namespace Files.App.Utils.Storage
 		/// </summary>
 		public event EventHandler<IReadOnlyList<ListedItem>>? SearchTick;
 
+		// Several folders can be read at the same time
+		private readonly Lock resultsLock = new();
 		private readonly IntervalSampler tickSampler = new(500);
 		private readonly HashSet<string> indexedResultPaths = new(StringComparer.OrdinalIgnoreCase);
 		private readonly List<ShortcutItem> shortcutResults = [];
@@ -182,24 +185,30 @@ namespace Files.App.Utils.Storage
 			if (token.IsCancellationRequested)
 				return;
 
-			results.Add(item);
-			pendingResults.Add(item);
-			if (item is ShortcutItem shortcutItem)
-				shortcutResults.Add(shortcutItem);
+			lock (resultsLock)
+			{
+				results.Add(item);
+				pendingResults.Add(item);
+				if (item is ShortcutItem shortcutItem)
+					shortcutResults.Add(shortcutItem);
 
-			RaiseSearchTickIfDue(token);
+				RaiseSearchTickIfDue(token);
+			}
 		}
 
 		private void RaiseSearchTickIfDue(CancellationToken token)
 		{
-			if (pendingResults.Count == 0 || token.IsCancellationRequested || (hasRaisedTick && !tickSampler.CheckNow()))
-				return;
+			lock (resultsLock)
+			{
+				if (pendingResults.Count == 0 || token.IsCancellationRequested || (hasRaisedTick && !tickSampler.CheckNow()))
+					return;
 
-			var batch = pendingResults;
-			pendingResults = [];
-			hasRaisedTick = true;
+				var batch = pendingResults;
+				pendingResults = [];
+				hasRaisedTick = true;
 
-			SearchTick?.Invoke(this, batch);
+				SearchTick?.Invoke(this, batch);
+			}
 		}
 
 		private uint GetRemainingItemCount(IList<ListedItem> results)
@@ -572,10 +581,19 @@ namespace Files.App.Utils.Storage
 			var showProtectedSystemFiles = UserSettingsService.FoldersSettingsService.ShowProtectedSystemFiles;
 			var showDotFiles = UserSettingsService.FoldersSettingsService.ShowDotFiles;
 
-			var pendingFolders = new Queue<(string Path, bool UseFindTimeout, bool HiddenOnly)>();
+			// The suggestions keep the order of the folders, since only the first items are used
+			var options = new ParallelOptions { MaxDegreeOfParallelism = MaxItemCount > 0 ? 1 : Math.Clamp(Environment.ProcessorCount / 2, 1, 8) };
+			var pendingFolders = new ConcurrentQueue<(string Path, bool UseFindTimeout, bool HiddenOnly)>();
 			pendingFolders.Enqueue((root, RequiresFindTimeout(root), isRootHiddenOnly));
 
-			while (pendingFolders.TryDequeue(out var pendingFolder))
+			while (!pendingFolders.IsEmpty)
+			{
+				var folders = pendingFolders.ToArray();
+				pendingFolders.Clear();
+				Parallel.ForEach(folders, options, SearchFolder);
+			}
+
+			void SearchFolder((string Path, bool UseFindTimeout, bool HiddenOnly) pendingFolder)
 			{
 				var (folder, useFindTimeout, hiddenOnly) = pendingFolder;
 				if (token.IsCancellationRequested || results.Count >= UsedMaxItemCount)
@@ -584,7 +602,7 @@ namespace Files.App.Utils.Storage
 				using (var findHandle = FindFirstFile(folder, useFindTimeout, out var findData, token))
 				{
 					if (findHandle is null || findHandle.IsInvalid)
-						continue;
+						return;
 
 					do
 					{
