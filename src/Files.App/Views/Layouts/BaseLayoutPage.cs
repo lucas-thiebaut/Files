@@ -880,6 +880,10 @@ namespace Files.App.Views.Layouts
 				if (navigationArguments is not null && navigationArguments.IsLayoutSwitch)
 					await Task.Delay(100);
 
+				// Cached pages still have the items that were selected when they were last shown
+				if (layoutSwitchSelection is not null && !layoutSwitchSelection.Any())
+					ItemManipulationModel.ClearSelection();
+
 				var itemsToSelect = layoutSwitchSelection ?? navigationArguments?.SelectItems;
 
 				if (navigationArguments is not null &&
