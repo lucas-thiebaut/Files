@@ -21,6 +21,8 @@ namespace Files.App.ViewModels.Properties
 
 		private bool _isIconChanged;
 
+		private Task _loadDllIconsTask = Task.CompletedTask;
+
 		public readonly bool IsShortcut;
 
 		public ObservableCollection<IconFileInfo> DllIcons { get; } = [];
@@ -46,14 +48,7 @@ namespace Files.App.ViewModels.Properties
 					IsConvertImageInfoBarOpen = false;
 
 					if (Path.Exists(_IconResourceItemPath))
-					{
-						var icons = Win32Helper.ExtractIconsFromDLL(_IconResourceItemPath);
-						if (icons?.Count is null or 0)
-							return;
-
-						foreach (var item in icons)
-							DllIcons.Add(item);
-					}
+						_loadDllIconsTask = SafetyExtensions.IgnoreExceptions(() => LoadDllIconsAsync(_IconResourceItemPath), App.Logger);
 				}
 			}
 		}
@@ -97,6 +92,19 @@ namespace Files.App.ViewModels.Properties
 			RestoreDefaultIconCommand = new RelayCommand(ExecuteRestoreDefaultIconCommand);
 			OpenFilePickerCommand = new RelayCommand(ExecuteOpenFilePickerCommand);
 			ConvertImageToIconCommand = new AsyncRelayCommand(ExecuteConvertImageToIconCommandAsync);
+		}
+
+		private async Task LoadDllIconsAsync(string path)
+		{
+			var icons = await Task.Run(() => Win32Helper.ExtractIconsFromDLL(path));
+
+			// Another file may have been chosen in the meantime
+			if (icons is null || path != IconResourceItemPath)
+				return;
+
+			DllIcons.Clear();
+			foreach (var item in icons)
+				DllIcons.Add(item);
 		}
 
 		private static bool IsConvertibleImagePath(string? path)
@@ -152,6 +160,7 @@ namespace Files.App.ViewModels.Properties
 			if (converted)
 			{
 				IconResourceItemPath = icoFilePath;
+				await _loadDllIconsTask;
 				SelectedDllIcon = DllIcons.FirstOrDefault();
 			}
 			else
